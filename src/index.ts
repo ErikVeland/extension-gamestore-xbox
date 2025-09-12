@@ -32,6 +32,11 @@ function gameStoreDetection(silent?: boolean): boolean {
       logFunc('info', 'xbox launcher not found', { error: err.code });
       isXboxInstalled = false;
     }
+  } else if (process.platform === 'darwin') {
+    // On macOS, Xbox Game Pass is not natively available
+    // But we can check for Xbox games in virtualized environments
+    logFunc('info', 'xbox launcher not natively available on macOS');
+    isXboxInstalled = false;
   } else {
     logFunc('info', 'xbox launcher not found', { error: 'only available on Windows systems' });
     isXboxInstalled = false;
@@ -65,6 +70,11 @@ class XboxLauncher implements types.IGameStore {
       return Promise.reject(new util.ArgumentInvalid('appInfo is undefined/null'));
     }
 
+    // On non-Windows platforms, we can't launch Xbox games directly
+    if (process.platform !== 'win32') {
+      return Promise.reject(new Error('Xbox game launch is only supported on Windows'));
+    }
+
     const isCustomExecObject = () => {
       return ((typeof(appInfo) === 'object') && ('appId' in appInfo));
     };
@@ -92,6 +102,11 @@ class XboxLauncher implements types.IGameStore {
   }
 
   public findByName(appName: string): Promise<IXboxEntry> {
+    // On non-Windows platforms, we can't find Xbox games
+    if (process.platform !== 'win32') {
+      return Promise.reject(new types.GameEntryNotFound(appName, STORE_ID));
+    }
+
     const re = new RegExp('^' + appName + '$');
     return this.allGames()
       .then(entries => {
@@ -106,6 +121,12 @@ class XboxLauncher implements types.IGameStore {
    * find the first game with the specified appid or one of the specified appids
    */
   public findByAppId(appId: string | string[]): Promise<IXboxEntry> {
+    // On non-Windows platforms, we can't find Xbox games
+    if (process.platform !== 'win32') {
+      return Promise.reject(new types.GameEntryNotFound(
+        Array.isArray(appId) ? appId.join(', ') : appId, STORE_ID));
+    }
+
     const matcher = Array.isArray(appId)
       ? (entry) => (appId.includes(entry.appid))
       : (entry) => (appId === entry.appid);
@@ -158,6 +179,11 @@ class XboxLauncher implements types.IGameStore {
   }
 
   public launchGameStore(api: types.IExtensionApi, parameters?: string[]): Promise<void> {
+    // On non-Windows platforms, we can't launch the Xbox store
+    if (process.platform !== 'win32') {
+      return Promise.reject(new Error('Xbox store launch is only supported on Windows'));
+    }
+
     const execName = !!parameters
       ? parameters.join('') : 'Microsoft.Xbox.App';
     const launchCommand = `shell:appsFolder\\Microsoft.GamingApp_8wekyb3d8bbwe!${execName}`;
@@ -167,7 +193,7 @@ class XboxLauncher implements types.IGameStore {
   public identifyGame(gamePath: string,
                       fallback: (gamePath: string) => PromiseLike<boolean>)
                       : Promise<boolean> {
-    if (gamePath.toLowerCase().split(path.sep).includes('modifiablewindowsapps')) {
+    if (process.platform === 'win32' && gamePath.toLowerCase().split(path.sep).includes('modifiablewindowsapps')) {
       return Promise.resolve(true);
     } else {
       return Promise.resolve(fallback(gamePath));
@@ -302,6 +328,11 @@ class XboxLauncher implements types.IGameStore {
   //  ignorable packages using the IGNORABLE array we defined at the top of
   //  this script.
   private async getGameEntries(): Promise<IXboxEntry[]> {
+    // On non-Windows platforms, we can't get Xbox game entries
+    if (process.platform !== 'win32') {
+      return Promise.resolve([]);
+    }
+
     return (this.isXboxInstalled === false) // No point in doing this if the app isn't installed!
       ? Promise.resolve([])
       : new Promise<IXboxEntry[]>(async (resolve, reject) => {
@@ -405,8 +436,8 @@ class XboxLauncher implements types.IGameStore {
 }
 
 function main(context: types.IExtensionContext) {
-  const instance: types.IGameStore =
-    process.platform === 'win32' ? new XboxLauncher(context.api) : undefined;
+  // Remove the Windows-only restriction to allow Xbox on macOS (though functionality will be limited)
+  const instance: types.IGameStore = new XboxLauncher(context.api);
 
   if (instance !== undefined) {
     context.registerGameStore(instance);
